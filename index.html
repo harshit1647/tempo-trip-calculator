@@ -147,6 +147,9 @@ footer a{color:var(--muted)}
       <div class="dist" id="tollStatus"></div>
       <div class="warnbox" id="tollWarn" hidden></div>
       <div class="hint">Plazas and official NHAI rates fill in from the route. <b>Check the list matches your driver's road</b>; if not, add a stop (e.g. Haridwar) so the route follows it, or untick a plaza.</div>
+      <label for="plazaSearch">Missing a plaza? Type its name to add it with the official rate</label>
+      <input type="text" id="plazaSearch" list="plazaNames" placeholder="e.g. Bahadrabad" autocomplete="off">
+      <datalist id="plazaNames"></datalist>
       <button class="ghost" id="addPlaza" type="button">+ Add plaza</button>
       <button class="ghost" id="clearPlaza" type="button">Clear all</button>
     </div>
@@ -310,6 +313,7 @@ async function loadTolls() {
   const j = await r.json();
   TOLLS = { updated: j.updated, list: j.plazas.map(a => ({ name: a[0], nh: a[1], lat: a[2], lon: a[3],
     r: { car: a[4], carR: a[5], lcv: a[6], lcvR: a[7], bus: a[8], busR: a[9] }, closed: !!a[10], src: a[11], conf: a[12] })) };
+  $("plazaNames").innerHTML = TOLLS.list.map(t => `<option value="${esc(plazaLabel(t))}">`).join("");
   return TOLLS;
 }
 
@@ -335,12 +339,20 @@ function matchTolls(line) {
   return found.sort((a, b) => a.at - b.at).map(f => f.t);
 }
 
+const plazaLabel = t => t.name.replace(/\s+/g, " ").trim() + (t.nh ? ` (NH ${String(t.nh).replace(/^NH\s*/i, "")})` : "");
+const fromToll = t => ({ name: plazaLabel(t), r: { ...t.r }, on: true, closed: t.closed, partial: t.conf === "partial" });
+const loopName = n => /\bDME\b/i.test(n) ? "Delhi–Meerut Expressway" : /\bEPE\b/i.test(n) ? "Eastern Peripheral Expressway" : /\bWPE\b|KMP/i.test(n) ? "Western Peripheral Expressway" : "Closed-loop expressway";
 function fillTolls(line) {
   const found = matchTolls(line);
-  plazas.splice(0, plazas.length, ...found.map(t => ({
-    name: t.name + (t.nh ? ` (NH ${String(t.nh).replace(/^NH\s*/i, "")})` : ""),
-    r: { ...t.r }, on: true, closed: t.closed, partial: t.conf === "partial", auto: true
-  })));
+  const rows = [];
+  found.forEach(t => {
+    const prev = rows[rows.length - 1];
+    if (t.closed && prev && prev.closed && prev.loop === loopName(t.name)) { prev.last = t.name; }
+    else if (t.closed) rows.push({ closed: true, loop: loopName(t.name), first: t.name, last: t.name, r: {}, on: true });
+    else rows.push(fromToll(t));
+  });
+  rows.forEach(r => { if (r.loop) r.name = r.first === r.last ? `${r.loop} (${r.first.replace(/\s*\(.*$/, "")})` : `${r.loop} (${r.first.replace(/\s*\(.*$/, "")} → ${r.last.replace(/\s*\(.*$/, "")})`; });
+  plazas.splice(0, plazas.length, ...rows);
   renderPlazas();
   $("tollStatus").innerHTML = found.length
     ? `Found <b>${found.length} toll plaza${found.length > 1 ? "s" : ""}</b> on this route, with official NHAI rates (data updated ${esc(TOLLS.updated)}).`
@@ -619,7 +631,19 @@ document.addEventListener("change", e => {
 $("roadBtn").addEventListener("click", roadDistance);
 $("places").innerHTML = Object.keys(PLACES).map(n => `<option value="${esc(n)}">`).join("");
 
-$("addPlaza").addEventListener("click", () => { plazas.push({ name: "New plaza", r: {}, on: true }); renderPlazas(); renderBill(); });
+function addPlaza() {
+  const q = $("plazaSearch").value.trim();
+  const t = q && TOLLS ? TOLLS.list.find(x => plazaLabel(x).toLowerCase() === q.toLowerCase()) || TOLLS.list.find(x => x.name.trim().toLowerCase() === q.toLowerCase()) : null;
+  plazas.push(t ? fromToll(t) : { name: q || "New plaza", r: {}, on: true });
+  $("plazaSearch").value = "";
+  renderPlazas(); renderBill();
+}
+$("addPlaza").addEventListener("click", addPlaza);
+$("plazaSearch").addEventListener("change", () => {
+  const q = $("plazaSearch").value.trim().toLowerCase();
+  if (TOLLS && TOLLS.list.some(x => plazaLabel(x).toLowerCase() === q)) addPlaza();
+});
+loadTolls().catch(() => {});
 $("clearPlaza").addEventListener("click", () => { plazas.length = 0; renderPlazas(); renderBill(); });
 
 $("copyBtn").addEventListener("click", async () => {
