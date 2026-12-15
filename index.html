@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tempo Traveller Trip Cost Calculator</title>
+<meta name="description" content="Trip cost calculator and PDF bill maker for tempo traveller and van operators. Type the start, end and stops to auto-fill the road distance, add tolls, permits and driver allowance, then make a PDF bill and send it on WhatsApp.">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#6b7280;--line:#e3e6ec;--accent:#0f766e;--accent-soft:#e6f4f2;--warn:#b45309;--warn-soft:#fef3c7}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--card:#181d27;--ink:#e8ebf1;--muted:#9aa3b2;--line:#2a3140;--accent:#2dd4bf;--accent-soft:#12302d;--warn:#fbbf24;--warn-soft:#3a2e10}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.45;overflow-x:clip}
+.wrap{max-width:980px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:1.5rem;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 16px;font-size:.92rem}
+.grid{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:800px){.grid{grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h2{font-size:1rem;margin:0 0 12px}
+label{display:block;font-size:.85rem;color:var(--muted);margin:10px 0 4px}
+input[type=number],input[type=text],input[type=date],select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font-size:16px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.check{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:.92rem}
+.note{background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:10px 12px;font-size:.84rem;margin-bottom:14px}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600;font-size:.8rem}
+td.num,th.num{text-align:right;white-space:nowrap}
+.plaza-rate{width:90px;padding:6px 8px;text-align:right}
+.total{background:var(--accent-soft);border-radius:10px;padding:14px;margin-top:14px}
+.total .big{font-size:1.6rem;font-weight:700;color:var(--accent)}
+.breakdown td{padding:7px 6px}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:10px 14px;font-size:.95rem;cursor:pointer;margin-top:12px;min-height:44px}
+button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+button:disabled{opacity:.6}
+.hint{font-size:.8rem;color:var(--muted);margin-top:6px}
+#copied{color:var(--accent);font-size:.85rem;margin-left:8px}
+.dist{margin-top:10px;padding:10px 12px;border-radius:8px;background:var(--accent-soft);font-size:.88rem}
+.dist:empty{display:none}
+.dist b{color:var(--accent)}
+.dist a{color:var(--accent)}
+a.wa,button.wa{display:inline-block;background:#25d366;color:#06301a;font-weight:600;text-decoration:none;border-radius:8px;padding:12px 14px;margin:12px 8px 0 0;font-size:.95rem}
+a.wa[aria-disabled=true]{opacity:.5}
+#billSummary table td{padding:4px 6px;border:0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+footer{color:var(--muted);font-size:.78rem;margin-top:20px}
+footer a{color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Tempo Traveller Trip Cost Calculator</h1>
+  <p class="sub">Distance × rate per km, plus tolls, permits and driver allowance. Then a PDF bill for the customer.</p>
+
+  <div class="note">
+    Toll amounts, permit fees and the default rates below are <strong>estimates</strong>, not checked against current official tables. Edit every figure to match your actual rates before quoting a customer.
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Trip details</h2>
+      <div class="row2">
+        <div>
+          <label for="from">From</label>
+          <input type="text" id="from" list="places" value="Delhi" autocomplete="off">
+        </div>
+        <div>
+          <label for="to">To</label>
+          <input type="text" id="to" list="places" value="Rishikesh" autocomplete="off">
+        </div>
+      </div>
+      <label for="via">Stops on the way (optional, separate with commas)</label>
+      <input type="text" id="via" placeholder="e.g. Haridwar, Dehradun" autocomplete="off">
+      <datalist id="places"></datalist>
+      <div class="dist" id="distStatus"></div>
+      <button class="ghost" id="roadBtn" type="button" hidden>Get exact road distance</button>
+      <input type="hidden" id="route" value="Delhi to Rishikesh">
+      <div class="row2">
+        <div>
+          <label for="km">One-way distance (km, auto-filled, editable)</label>
+          <input type="number" id="km" value="240" min="0" step="1">
+        </div>
+        <div>
+          <label for="rate">Rate per km (₹)</label>
+          <input type="number" id="rate" value="18" min="0" step="0.5">
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="roundtrip"> Round trip (distance and tolls doubled)</label>
+      <label for="tollClass">Vehicle toll class</label>
+      <select id="tollClass">
+        <option value="car">Car / Jeep / Van</option>
+        <option value="bus" selected>Bus / Truck (commercial)</option>
+      </select>
+      <div class="hint">Ask your vehicle's registration or the plaza which class applies to a tempo traveller.</div>
+
+      <h2 style="margin-top:20px">Permits and taxes (₹ per trip)</h2>
+      <div class="row2">
+        <div>
+          <label for="permit">Tourist / national permit</label>
+          <input type="number" id="permit" value="1000" min="0">
+        </div>
+        <div>
+          <label for="stateTax">State entry / permit tax</label>
+          <input type="number" id="stateTax" value="500" min="0">
+        </div>
+      </div>
+      <div class="hint">Placeholder values. Confirm the exact fees with your regional transport office.</div>
+
+      <h2 style="margin-top:20px">Driver</h2>
+      <div class="row2">
+        <div>
+          <label for="daBase">Driver allowance per day (₹)</label>
+          <input type="number" id="daBase" value="700" min="0">
+        </div>
+        <div>
+          <label for="days">Number of days</label>
+          <input type="number" id="days" value="1" min="1" step="1">
+        </div>
+        <div>
+          <label for="halt">Night halt per night (₹)</label>
+          <input type="number" id="halt" value="400" min="0">
+        </div>
+        <div>
+          <label for="nights">Nights away</label>
+          <input type="number" id="nights" value="0" min="0" step="1">
+        </div>
+      </div>
+
+      <h2 style="margin-top:20px">Margin</h2>
+      <label for="margin">Your margin on the total (%)</label>
+      <input type="number" id="margin" value="0" min="0" step="1">
+    </div>
+
+    <div class="card">
+      <h2>Toll plazas on this route</h2>
+      <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>Include</th><th>Plaza</th><th class="num">Car (₹)</th><th class="num">Bus/Truck (₹)</th></tr></thead>
+        <tbody id="plazaBody"></tbody>
+      </table>
+      </div>
+      <div class="dist" id="tollStatus"></div>
+      <div class="hint">Sample plazas for Delhi → Rishikesh. Untick, edit or add plazas for your route. Rates are per direction.</div>
+      <button class="ghost" id="addPlaza" type="button">+ Add plaza</button>
+      <button class="ghost" id="clearPlaza" type="button">Clear all</button>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2>Quote</h2>
+    <table class="breakdown">
+      <tbody id="breakdown"></tbody>
+    </table>
+    <div class="total">
+      <div>Total quote</div>
+      <div class="big" id="grand">₹0</div>
+    </div>
+    <button id="copyBtn" type="button">Copy quote</button><span id="copied"></span>
+  </div>
+
+  <div class="card" style="margin-top:16px" id="billCard">
+    <h2>Bill for the customer</h2>
+    <div class="grid">
+      <div>
+        <h2 style="font-size:.9rem">Your business (remembered on this device)</h2>
+        <label for="bizName">Business name</label>
+        <input type="text" id="bizName" placeholder="e.g. Shiv Tour &amp; Travels">
+        <div class="row2">
+          <div><label for="bizPhone">Your phone</label><input type="text" id="bizPhone" inputmode="tel"></div>
+          <div><label for="bizGst">GSTIN (optional)</label><input type="text" id="bizGst"></div>
+        </div>
+        <label for="bizAddr">Address (optional)</label>
+        <input type="text" id="bizAddr">
+        <label for="gstPct">GST on bill (%)</label>
+        <input type="number" id="gstPct" value="0" min="0" step="0.5">
+        <div class="hint">Passenger transport by a tour operator is often 5% GST; set 0 if you don't charge GST. Confirm with your CA.</div>
+      </div>
+      <div>
+        <h2 style="font-size:.9rem">Customer and trip</h2>
+        <label for="custName">Customer name</label>
+        <input type="text" id="custName">
+        <label for="custWa">Customer WhatsApp number</label>
+        <input type="text" id="custWa" inputmode="tel" placeholder="10-digit mobile number">
+        <div class="row2">
+          <div><label for="billNo">Bill no.</label><input type="text" id="billNo"></div>
+          <div><label for="tripDate">Trip date</label><input type="date" id="tripDate"></div>
+          <div><label for="vehNo">Vehicle no.</label><input type="text" id="vehNo" placeholder="e.g. DL 1V 1234"></div>
+          <div><label for="advance">Advance paid (₹)</label><input type="number" id="advance" value="0" min="0"></div>
+        </div>
+      </div>
+    </div>
+    <div class="total" id="billSummary"></div>
+    <button id="shareBtn" type="button" class="wa" hidden>Send PDF bill on WhatsApp</button>
+    <button id="pdfBtn" type="button">Save bill as PDF</button>
+    <a id="waBtn" class="wa" href="#" target="_blank" rel="noopener">Open WhatsApp chat with customer</a>
+    <div class="hint" id="billMsg">Save the PDF, then open the customer's WhatsApp chat (the bill summary is typed in for you) and attach the PDF with the paperclip.</div>
+  </div>
+
+  <footer>Road distances: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>, routed by OSRM. Your business details stay in this browser only.</footer>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+{
+const plazas = [
+  { name: "Delhi–Meerut Expressway (exit-based)", car: 120, bus: 245, on: true },
+  { name: "Muzaffarnagar bypass plaza", car: 95, bus: 215, on: true },
+  { name: "Roorkee bypass plaza", car: 65, bus: 140, on: true },
+  { name: "Bahadrabad plaza (near Haridwar)", car: 135, bus: 245, on: true }
+];
+
+const $ = id => document.getElementById(id);
+const num = id => Math.max(0, parseFloat($(id).value) || 0);
+const inr = n => "₹" + Math.round(n).toLocaleString("en-IN");
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+// Approximate coordinates [lat, lon, hilly?]. Hilly places get a bigger road factor.
+const PLACES = {
+  "Delhi":[28.6139,77.2090],"Delhi Airport (IGI)":[28.5562,77.1000],"Gurugram":[28.4595,77.0266],"Noida":[28.5355,77.3910],
+  "Ghaziabad":[28.6692,77.4538],"Faridabad":[28.4089,77.3178],"Sonipat":[28.9931,77.0151],"Rohtak":[28.8955,76.6066],
+  "Rewari":[28.1990,76.6194],"Hisar":[29.1492,75.7217],"Panipat":[29.3909,76.9635],"Karnal":[29.6857,76.9905],
+  "Kurukshetra":[29.9695,76.8783],"Ambala":[30.3782,76.7767],"Chandigarh":[30.7333,76.7794],"Patiala":[30.3398,76.3869],
+  "Ludhiana":[30.9010,75.8573],"Jalandhar":[31.3260,75.5762],"Amritsar":[31.6340,74.8723],"Jammu":[32.7266,74.8570],
+  "Katra":[32.9916,74.9320],"Srinagar (J&K)":[34.0837,74.7973],"Leh":[34.1526,77.5771],
+  "Shimla":[31.1048,77.1734],"Kasauli":[30.8986,76.9653],"Kullu":[31.9578,77.1095],"Manali":[32.2432,77.1892],
+  "Kasol":[32.0100,77.3150],"Kaza (Spiti)":[32.2260,78.0720,1],"Dharamshala":[32.2190,76.3234],"McLeodganj":[32.2426,76.3213],
+  "Dalhousie":[32.5387,75.9710],
+  "Meerut":[28.9845,77.7064],"Muzaffarnagar":[29.4727,77.7085],"Roorkee":[29.8543,77.8880],"Haridwar":[29.9457,78.1642],
+  "Rishikesh":[30.0869,78.2676],"Dehradun":[30.3165,78.0322],"Mussoorie":[30.4598,78.0644],"Lansdowne":[29.8377,78.6871,1],
+  "Devprayag":[30.1460,78.5990,1],"Srinagar Garhwal":[30.2230,78.7840,1],"Rudraprayag":[30.2840,78.9800,1],
+  "Guptkashi":[30.5260,79.0790,1],"Sonprayag":[30.6300,78.9900,1],"Gaurikund (Kedarnath)":[30.6530,79.0250,1],
+  "Chopta":[30.4900,79.2100,1],"Joshimath":[30.5550,79.5640,1],"Auli":[30.5286,79.5660,1],"Badrinath":[30.7433,79.4938,1],
+  "Uttarkashi":[30.7268,78.4354,1],"Gangotri":[30.9947,78.9398,1],"Barkot":[30.8090,78.2060,1],"Janki Chatti (Yamunotri)":[31.0140,78.4600,1],
+  "Haldwani":[29.2183,79.5130],"Nainital":[29.3803,79.4636,1],"Bhimtal":[29.3436,79.5615,1],"Mukteshwar":[29.4722,79.6479,1],
+  "Almora":[29.5971,79.6591,1],"Kausani":[29.8430,79.6040,1],"Ramnagar (Jim Corbett)":[29.3940,79.1260],
+  "Moradabad":[28.8386,78.7733],"Bareilly":[28.3670,79.4304],"Aligarh":[27.8974,78.0880],"Mathura":[27.4924,77.6737],
+  "Vrindavan":[27.5650,77.6593],"Agra":[27.1767,78.0081],"Lucknow":[26.8467,80.9462],"Kanpur":[26.4499,80.3319],
+  "Ayodhya":[26.7922,82.1998],"Prayagraj":[25.4358,81.8463],"Varanasi":[25.3176,82.9739],
+  "Jaipur":[26.9124,75.7873],"Alwar":[27.5530,76.6346],"Neemrana":[27.9886,76.3848],"Bharatpur":[27.2152,77.4900],
+  "Khatu Shyam":[27.3640,75.4030],"Salasar Balaji":[27.7200,74.7200],"Ajmer":[26.4499,74.6399],"Pushkar":[26.4897,74.5511],
+  "Sawai Madhopur (Ranthambore)":[26.0173,76.3526],"Kota":[25.2138,75.8648],"Udaipur":[24.5854,73.7125],"Mount Abu":[24.5926,72.7156],
+  "Jodhpur":[26.2389,73.0243],"Jaisalmer":[26.9157,70.9083],"Bikaner":[28.0229,73.3119],
+  "Gwalior":[26.2183,78.1828],"Khajuraho":[24.8318,79.9199],"Bhopal":[23.2599,77.4126],"Ujjain":[23.1765,75.7885],
+  "Indore":[22.7196,75.8577],"Ahmedabad":[23.0225,72.5714],"Mumbai":[19.0760,72.8777],"Pune":[18.5204,73.8567]
+};
+const ALIAS = {"new delhi":"Delhi","gurgaon":"Gurugram","allahabad":"Prayagraj","banaras":"Varanasi","kashi":"Varanasi",
+  "kedarnath":"Gaurikund (Kedarnath)","gaurikund":"Gaurikund (Kedarnath)","yamunotri":"Janki Chatti (Yamunotri)","corbett":"Ramnagar (Jim Corbett)",
+  "jim corbett":"Ramnagar (Jim Corbett)","ramnagar":"Ramnagar (Jim Corbett)","ranthambore":"Sawai Madhopur (Ranthambore)","spiti":"Kaza (Spiti)",
+  "kaza":"Kaza (Spiti)","vaishno devi":"Katra","srinagar":"Srinagar (J&K)","mcleod ganj":"McLeodganj","salasar":"Salasar Balaji","igi airport":"Delhi Airport (IGI)","delhi airport":"Delhi Airport (IGI)"};
+const lookup = s => {
+  const k = s.trim().toLowerCase();
+  if (!k) return null;
+  if (ALIAS[k]) return ALIAS[k];
+  return Object.keys(PLACES).find(n => n.toLowerCase() === k) || null;
+};
+function legKm(a, b) {
+  const [la1, lo1, h1] = PLACES[a], [la2, lo2, h2] = PLACES[b];
+  const R = 6371, r = Math.PI / 180;
+  const dLa = (la2 - la1) * r, dLo = (lo2 - lo1) * r;
+  const x = Math.sin(dLa / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(dLo / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x)) * (h1 || h2 ? 1.55 : 1.3);
+}
+const stops = () => [$("from").value, ...$("via").value.split(","), $("to").value].map(s => s.trim()).filter(Boolean);
+let lastAsked = "", lookupTimer = 0;
+const geoCache = {};
+
+function autoDistance(lookupRoad) {
+  const list = stops();
+  $("route").value = list.join(" to ");
+  const st = $("distStatus");
+  if (list.length < 2) { st.textContent = "Enter a From and a To place to fill in the distance."; $("roadBtn").hidden = true; return; }
+  $("roadBtn").hidden = false;
+  const names = list.map(lookup);
+  if (names.every(Boolean)) {
+    let km = 0;
+    for (let i = 1; i < names.length; i++) km += legKm(names[i - 1], names[i]);
+    km = Math.round(km / 5) * 5;
+    $("km").value = km;
+    st.innerHTML = `Rough one-way distance: <b>${km} km</b>.` + (lookupRoad ? " Getting the exact road distance…" : "");
+    calc();
+  } else {
+    const unknown = list.filter((s, i) => !names[i]);
+    st.textContent = `Looking up "${unknown.join('", "')}"…`;
+    if (!lookupRoad) st.textContent = "Finish typing, then press Tab or tap outside the box.";
+  }
+  if (lookupRoad) { clearTimeout(lookupTimer); lookupTimer = setTimeout(roadDistance, 700); }
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function geocode(q) {
+  const known = lookup(q);
+  if (known) return { lat: PLACES[known][0], lon: PLACES[known][1], name: known };
+  const k = q.toLowerCase();
+  if (geoCache[k]) return geoCache[k];
+  await sleep(1100); // Nominatim allows 1 request a second
+  const r = await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=in&q=" + encodeURIComponent(q), { headers: { "Accept-Language": "en" } });
+  if (!r.ok) throw new Error("geocode " + r.status);
+  const j = await r.json();
+  if (!j.length) throw Object.assign(new Error("notfound"), { place: q });
+  return (geoCache[k] = { lat: +j[0].lat, lon: +j[0].lon, name: String(j[0].display_name).split(",").slice(0, 2).join(",") });
+}
+
+async function roadDistance() {
+  const list = stops();
+  if (list.length < 2) return;
+  const key = list.join("|").toLowerCase();
+  lastAsked = key;
+  const st = $("distStatus");
+  $("roadBtn").disabled = true;
+  st.textContent = "Getting road distance for " + list.join(" → ") + "…";
+  try {
+    const pts = [];
+    for (const s of list) pts.push(await geocode(s));
+    const coords = pts.map(p => `${p.lon.toFixed(5)},${p.lat.toFixed(5)}`).join(";");
+    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${coords}?overview=false`);
+    if (!r.ok) throw new Error("route " + r.status);
+    const j = await r.json();
+    if (key !== lastAsked) return;
+    if (j.code !== "Ok" || !j.routes || !j.routes[0]) throw new Error("noroute");
+    const rt = j.routes[0];
+    const km = Math.round(rt.distance / 1000);
+    const hrs = rt.duration / 3600;
+    $("km").value = km;
+    calc(); renderBill();
+    const legs = rt.legs.length > 1 ? " (" + rt.legs.map((l, i) => `${esc(list[i])}–${esc(list[i + 1])} ${Math.round(l.distance / 1000)} km`).join(", ") + ")" : "";
+    st.innerHTML = `Road distance: <b>${km} km</b> one way${legs}, about ${Math.floor(hrs)} h ${Math.round((hrs % 1) * 60)} min driving.`;
+  } catch (e) {
+    if (key !== lastAsked) return;
+    st.textContent = e && e.message === "notfound" ? `Couldn't find "${e.place}". Try a nearby town or add the state, e.g. "${e.place}, Uttarakhand".`
+      : "Couldn't get the road distance right now. Check your internet or type the km yourself.";
+  } finally { $("roadBtn").disabled = false; }
+}
+
+function renderPlazas() {
+  $("plazaBody").innerHTML = plazas.map((p, i) => `<tr>
+      <td><input type="checkbox" data-i="${i}" class="pOn" ${p.on ? "checked" : ""} aria-label="Include plaza"></td>
+      <td><input type="text" data-i="${i}" class="pName" value="${esc(p.name)}" style="width:100%;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font-size:15px"></td>
+      <td class="num"><input type="number" data-i="${i}" class="plaza-rate pCar" value="${p.car}" min="0" aria-label="Car rate"></td>
+      <td class="num"><input type="number" data-i="${i}" class="plaza-rate pBus" value="${p.bus}" min="0" aria-label="Bus rate"></td></tr>`).join("");
+  $("tollStatus").textContent = plazas.length ? "" : "No toll plazas added. Use + Add plaza for each plaza on your route.";
+}
+
+function calc() {
+  const oneWayKm = num("km");
+  const rate = num("rate");
+  const rt = $("roundtrip").checked;
+  const mult = rt ? 2 : 1;
+  const cls = $("tollClass").value;
+  const distKm = oneWayKm * mult;
+  const distCost = distKm * rate;
+  let tollPerWay = 0;
+  const tollLines = [];
+  plazas.forEach(p => {
+    if (!p.on) return;
+    const amt = cls === "car" ? p.car : p.bus;
+    tollPerWay += amt;
+    tollLines.push([`Toll: ${p.name}` + (rt ? " (each way)" : ""), amt]);
+  });
+  const tollTotal = tollPerWay * mult;
+  const permit = num("permit");
+  const stateTax = num("stateTax");
+  const days = Math.max(1, num("days"));
+  const daCost = num("daBase") * days;
+  const haltCost = num("halt") * num("nights");
+  const subtotal = distCost + tollTotal + permit + stateTax + daCost + haltCost;
+  const margin = subtotal * (num("margin") / 100);
+  const grand = subtotal + margin;
+  const rows = [
+    [`Distance: ${distKm} km × ₹${rate}/km`, distCost],
+    ...tollLines.map(([label, amt]) => [label + (rt ? " × 2" : ""), amt * mult]),
+    ["Tourist / national permit", permit],
+    ["State entry / permit tax", stateTax],
+    [`Driver allowance (${days} day${days > 1 ? "s" : ""})`, daCost],
+    [`Night halt (${num("nights")} night${num("nights") === 1 ? "" : "s"})`, haltCost],
+  ];
+  if (num("margin") > 0) rows.push([`Margin (${num("margin")}%)`, margin]);
+  $("breakdown").innerHTML = rows.map(([l, a]) => `<tr><td>${esc(l)}</td><td class="num">${inr(a)}</td></tr>`).join("") +
+    `<tr><td><strong>Tolls subtotal</strong></td><td class="num"><strong>${inr(tollTotal)}</strong></td></tr>`;
+  $("grand").textContent = inr(grand);
+  return { route: $("route").value, distKm, rows, grand, tollTotal, rt };
+}
+
+// ---------- Bill ----------
+const BIZ = ["bizName","bizPhone","bizGst","bizAddr","gstPct","rate","daBase","halt","permit","stateTax"];
+const store = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k,v){ try { localStorage.setItem(k,v); } catch(e){} } };
+BIZ.forEach(id => { const v = store.get("tt_" + id); if (v !== null && v !== "") $(id).value = v; });
+const nextNo = () => { const n = (parseInt(store.get("tt_billSeq") || "0", 10) || 0) + 1; return "TT-" + new Date().getFullYear() + "-" + String(n).padStart(3, "0"); };
+const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const fmtDate = s => { if (!s) return ""; const [y, m, d] = s.split("-"); return `${d}/${m}/${y}`; };
+const rs = n => "Rs. " + Math.round(n).toLocaleString("en-IN");
+const waNum = () => { let d = $("custWa").value.replace(/\D/g, ""); if (d.length === 10) d = "91" + d; if (d.length === 11 && d[0] === "0") d = "91" + d.slice(1); return d.length >= 11 ? d : ""; };
+$("billNo").value = nextNo();
+$("tripDate").value = today();
+
+function billData() {
+  const q = calc();
+  const gstPct = num("gstPct");
+  const gst = q.grand * gstPct / 100;
+  const total = q.grand + gst;
+  const adv = num("advance");
+  return { q, gstPct, gst, total, adv, due: Math.max(0, total - adv) };
+}
+
+function waText(b) {
+  const nm = $("custName").value.trim();
+  return [
+    `Namaste${nm ? " " + nm : ""},`,
+    `Here is your bill ${$("billNo").value} from ${$("bizName").value.trim() || "us"}.`,
+    `Trip: ${b.q.route} (${b.q.distKm} km${b.q.rt ? ", round trip" : ""})${$("tripDate").value ? " on " + fmtDate($("tripDate").value) : ""}`,
+    `Total: ${rs(b.total)}${b.gstPct ? ` (incl. ${b.gstPct}% GST)` : ""}`,
+    b.adv ? `Advance received: ${rs(b.adv)}` : "",
+    `Balance due: ${rs(b.due)}`,
+    `PDF bill attached. Thank you!`
+  ].filter(Boolean).join("\n");
+}
+
+function renderBill() {
+  const b = billData();
+  $("billSummary").innerHTML = `<table><tbody>
+    <tr><td>Trip charges</td><td class="num">${inr(b.q.grand)}</td></tr>
+    ${b.gstPct ? `<tr><td>GST ${b.gstPct}%</td><td class="num">${inr(b.gst)}</td></tr>` : ""}
+    <tr><td><strong>Bill total</strong></td><td class="num"><strong>${inr(b.total)}</strong></td></tr>
+    ${b.adv ? `<tr><td>Advance paid</td><td class="num">− ${inr(b.adv)}</td></tr>` : ""}
+    <tr><td><strong>Balance due</strong></td><td class="num big" style="font-size:1.3rem">${inr(b.due)}</td></tr>
+  </tbody></table>`;
+  const n = waNum();
+  const a = $("waBtn");
+  if (n) { a.href = `https://wa.me/${n}?text=` + encodeURIComponent(waText(b)); a.removeAttribute("aria-disabled"); }
+  else { a.href = "#"; a.setAttribute("aria-disabled", "true"); }
+}
+
+function buildPdf() {
+  const { jsPDF } = window.jspdf;
+  const b = billData();
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const W = 210, L = 15, R = W - 15;
+  let y = 18;
+  doc.setFillColor(15, 118, 110); doc.rect(0, 0, W, 34, "F");
+  doc.setTextColor(255); doc.setFont("helvetica", "bold"); doc.setFontSize(18);
+  doc.text($("bizName").value.trim() || "Tempo Traveller Service", L, y);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(9.5);
+  const sub = [$("bizAddr").value.trim(), $("bizPhone").value.trim() && "Ph: " + $("bizPhone").value.trim(), $("bizGst").value.trim() && "GSTIN: " + $("bizGst").value.trim()].filter(Boolean).join("  |  ");
+  if (sub) doc.text(sub, L, y + 7, { maxWidth: R - L - 40 });
+  doc.setFont("helvetica", "bold"); doc.setFontSize(14); doc.text("BILL", R, y, { align: "right" });
+  doc.setTextColor(30); y = 46;
+  doc.setFontSize(10); doc.setFont("helvetica", "bold"); doc.text("Billed to", L, y); doc.text("Bill details", 120, y);
+  doc.setFont("helvetica", "normal");
+  const left = [$("custName").value.trim() || "-", $("custWa").value.trim() && "Mobile: " + $("custWa").value.trim()].filter(Boolean);
+  const right = ["Bill no: " + $("billNo").value, "Bill date: " + fmtDate(today()), $("tripDate").value && "Trip date: " + fmtDate($("tripDate").value), $("vehNo").value.trim() && "Vehicle: " + $("vehNo").value.trim()].filter(Boolean);
+  left.forEach((t, i) => doc.text(t, L, y + 6 + i * 5.5));
+  right.forEach((t, i) => doc.text(t, 120, y + 6 + i * 5.5));
+  y += 8 + Math.max(left.length, right.length) * 5.5 + 4;
+  const clean = s => String(s).replace(/₹/g, "Rs.").replace(/×/g, "x").replace(/[–—]/g, "-").replace(/→/g, "-");
+  doc.setFont("helvetica", "bold"); doc.text("Trip: ", L, y);
+  doc.setFont("helvetica", "normal");
+  doc.text(clean(`${b.q.route} - ${b.q.distKm} km${b.q.rt ? " (round trip)" : " (one way)"}`), L + 11, y, { maxWidth: R - L - 11 });
+  y += 9;
+  doc.setFillColor(230, 244, 242); doc.rect(L, y - 5, R - L, 8, "F");
+  doc.setFont("helvetica", "bold"); doc.text("Description", L + 2, y); doc.text("Amount", R - 2, y, { align: "right" });
+  doc.setFont("helvetica", "normal"); y += 8;
+  b.q.rows.filter(([, a]) => a > 0).forEach(([l, a]) => {
+    if (y > 265) { doc.addPage(); y = 20; }
+    doc.text(clean(l), L + 2, y, { maxWidth: R - L - 40 }); doc.text(rs(a), R - 2, y, { align: "right" });
+    doc.setDrawColor(225); doc.line(L, y + 2.5, R, y + 2.5); y += 7.5;
+  });
+  y += 2;
+  const tot = [["Trip charges", b.q.grand]];
+  if (b.gstPct) tot.push([`GST @ ${b.gstPct}%`, b.gst]);
+  tot.push(["Bill total", b.total, 1]);
+  if (b.adv) tot.push(["Advance paid", -b.adv]);
+  tot.push(["Balance due", b.due, 1]);
+  tot.forEach(([l, a, bold]) => {
+    doc.setFont("helvetica", bold ? "bold" : "normal");
+    doc.text(l, 130, y); doc.text((a < 0 ? "- " : "") + rs(Math.abs(a)), R - 2, y, { align: "right" }); y += 6.5;
+  });
+  doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(110);
+  doc.text("Tolls, permits and parking are charged as per actual receipts. This is a computer-generated bill.", L, 285);
+  doc.setFontSize(11); doc.setTextColor(15, 118, 110); doc.setFont("helvetica", "bold");
+  doc.text("Thank you for travelling with us!", L, y + 8);
+  return doc.output("blob");
+}
+
+const pdfName = () => `Bill-${$("billNo").value.replace(/[^\w-]+/g, "_")}-${($("custName").value.trim() || "customer").replace(/[^\w-]+/g, "_")}.pdf`;
+function afterBill() {
+  BIZ.forEach(id => store.set("tt_" + id, $(id).value));
+  const m = /^TT-\d{4}-(\d+)$/.exec($("billNo").value);
+  if (m) store.set("tt_billSeq", String(parseInt(m[1], 10)));
+}
+function makeFile() {
+  if (!window.jspdf) { $("billMsg").textContent = "The PDF maker didn't load. Check your internet and reload the page."; return null; }
+  try { return new File([buildPdf()], pdfName(), { type: "application/pdf" }); }
+  catch (e) { $("billMsg").textContent = "Couldn't make the PDF: " + (e && e.message || e); return null; }
+}
+
+// Phones: share the PDF straight into WhatsApp
+const canShareFiles = (() => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(["x"], "t.pdf", { type: "application/pdf" })] })); } catch (e) { return false; } })();
+if (canShareFiles) {
+  $("shareBtn").hidden = false;
+  $("billMsg").textContent = "Tap \"Send PDF bill on WhatsApp\" and pick the customer's chat. The PDF is attached for you.";
+}
+$("shareBtn").addEventListener("click", async () => {
+  const f = makeFile(); if (!f) return;
+  try {
+    await navigator.share({ files: [f], text: waText(billData()) });
+    afterBill();
+    $("billMsg").textContent = "Bill shared. Next bill number is ready.";
+    $("billNo").value = nextNo();
+  } catch (e) {
+    if (e && e.name !== "AbortError") $("billMsg").textContent = "Sharing didn't work here. Use Save bill as PDF instead.";
+  }
+});
+
+$("pdfBtn").addEventListener("click", () => {
+  const f = makeFile(); if (!f) return;
+  const url = URL.createObjectURL(f);
+  const a = document.createElement("a");
+  a.href = url; a.download = f.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  afterBill();
+  $("billMsg").textContent = `Saved ${f.name}. Now open the WhatsApp chat and attach this PDF with the paperclip.`;
+});
+$("waBtn").addEventListener("click", e => {
+  if (!waNum()) { e.preventDefault(); $("billMsg").textContent = "Enter the customer's WhatsApp number first."; }
+});
+
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (["from","to","via"].includes(t.id)) { autoDistance(false); renderBill(); return; }
+  if (t.classList.contains("pOn")) plazas[+t.dataset.i].on = t.checked;
+  else if (t.classList.contains("pName")) plazas[+t.dataset.i].name = t.value;
+  else if (t.classList.contains("pCar")) plazas[+t.dataset.i].car = parseFloat(t.value) || 0;
+  else if (t.classList.contains("pBus")) plazas[+t.dataset.i].bus = parseFloat(t.value) || 0;
+  renderBill();
+});
+document.addEventListener("change", e => {
+  if (["from","to","via"].includes(e.target.id)) autoDistance(true);
+  renderBill();
+});
+$("roadBtn").addEventListener("click", roadDistance);
+$("places").innerHTML = Object.keys(PLACES).map(n => `<option value="${esc(n)}">`).join("");
+
+$("addPlaza").addEventListener("click", () => { plazas.push({ name: "New plaza", car: 0, bus: 0, on: true }); renderPlazas(); renderBill(); });
+$("clearPlaza").addEventListener("click", () => { plazas.length = 0; renderPlazas(); renderBill(); });
+
+$("copyBtn").addEventListener("click", async () => {
+  const q = calc();
+  const text = [
+    `Quote: ${q.route} (${q.distKm} km${q.rt ? ", round trip" : ""})`,
+    ...q.rows.map(([l, a]) => `${l}: ${inr(a)}`),
+    `TOTAL: ${inr(q.grand)}`
+  ].join("\n");
+  try { await navigator.clipboard.writeText(text); $("copied").textContent = "Copied"; }
+  catch (err) { $("copied").textContent = "Copy not available; select the table and copy manually."; }
+  setTimeout(() => $("copied").textContent = "", 2500);
+});
+
+renderPlazas();
+autoDistance(false);
+renderBill();
+}
+</script>
+</body>
+</html>
