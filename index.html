@@ -141,7 +141,18 @@ footer a{color:var(--muted)}
       </table>
       </div>
       <div class="dist" id="tollStatus"></div>
-      <div class="hint">Sample plazas for Delhi → Rishikesh. Untick, edit or add plazas for your route. Rates are per direction.</div>
+      <div class="hint">With a Google Maps key (below), tolls fill in from Google Maps every time you change the route. Without one, the sample Delhi → Rishikesh plazas stay and you edit them. Rates are per direction.</div>
+      <div class="row2">
+        <div>
+          <label for="busMult">Bus/Truck toll = car toll ×</label>
+          <input type="number" id="busMult" value="1.6" min="1" step="0.1">
+        </div>
+        <div>
+          <label for="gKey">Google Maps API key</label>
+          <input type="text" id="gKey" placeholder="Paste once, saved on this device" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+      <div class="hint">Google Maps gives the car toll. Tempo travellers usually pay the LCV rate (about 1.6 × car); a full bus pays about 3.4 × car. Change the number to match your receipts.</div>
       <button class="ghost" id="addPlaza" type="button">+ Add plaza</button>
       <button class="ghost" id="clearPlaza" type="button">Clear all</button>
     </div>
@@ -197,7 +208,7 @@ footer a{color:var(--muted)}
     <div class="hint" id="billMsg">Save the PDF, then open the customer's WhatsApp chat (the bill summary is typed in for you) and attach the PDF with the paperclip.</div>
   </div>
 
-  <footer>Road distances: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>, routed by OSRM. Your business details stay in this browser only.</footer>
+  <footer>Distance and tolls from Google Maps when you add a key; otherwise distance from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> via OSRM. Your business details stay in this browser only.</footer>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -301,6 +312,67 @@ async function geocode(q) {
   return (geoCache[k] = { lat: +j[0].lat, lon: +j[0].lon, name: String(j[0].display_name).split(",").slice(0, 2).join(",") });
 }
 
+const inrOf = ti => {
+  if (!ti || !Array.isArray(ti.estimatedPrice)) return ti ? 0 : null; // {} = toll-free, missing = unknown
+  const p = ti.estimatedPrice.find(x => x.currencyCode === "INR") || ti.estimatedPrice[0];
+  return p ? (+p.units || 0) + (p.nanos || 0) / 1e9 : 0;
+};
+
+async function googleRoute(list, key) {
+  const st = $("distStatus"), ts = $("tollStatus");
+  const at = a => ({ address: /india$/i.test(a) ? a : a + ", India" });
+  const body = {
+    origin: at(list[0]), destination: at(list[list.length - 1]),
+    intermediates: list.slice(1, -1).map(at),
+    travelMode: "DRIVE", extraComputations: ["TOLLS"], regionCode: "in", languageCode: "en-IN",
+    routeModifiers: { vehicleInfo: { emissionType: "DIESEL" } }
+  };
+  ts.textContent = "Getting toll costs from Google Maps…";
+  const r = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Goog-Api-Key": $("gKey").value.trim(),
+      "X-Goog-FieldMask": "routes.distanceMeters,routes.duration,routes.description,routes.travelAdvisory.tollInfo,routes.legs.distanceMeters,routes.legs.travelAdvisory.tollInfo" },
+    body: JSON.stringify(body)
+  });
+  const j = await r.json().catch(() => ({}));
+  if (key !== lastAsked) return;
+  if (!r.ok || !j.routes || !j.routes[0]) {
+    const msg = j.error && j.error.message ? j.error.message : (r.ok ? "Google Maps found no route." : "Google Maps error " + r.status);
+    throw Object.assign(new Error("google"), { detail: msg });
+  }
+  const rt = j.routes[0];
+  const km = Math.round(rt.distanceMeters / 1000);
+  const hrs = parseInt(rt.duration, 10) / 3600 || 0;
+  $("km").value = km;
+  const legs = rt.legs || [];
+  st.innerHTML = `Road distance (Google Maps): <b>${km} km</b> one way` +
+    (legs.length > 1 ? " (" + legs.map((l, i) => `${esc(list[i])}–${esc(list[i + 1])} ${Math.round(l.distanceMeters / 1000)} km`).join(", ") + ")" : "") +
+    `${hrs ? `, about ${Math.floor(hrs)} h ${Math.round((hrs % 1) * 60)} min` : ""}${rt.description ? " via " + esc(rt.description) : ""}.`;
+
+  const mult = num("busMult") || 1;
+  const rows = [];
+  let unknown = false;
+  if (legs.length > 1) legs.forEach((l, i) => {
+    const t = inrOf(l.travelAdvisory && l.travelAdvisory.tollInfo);
+    if (t === null) unknown = true; else if (t > 0) rows.push([`Tolls ${list[i]} → ${list[i + 1]} (Google Maps)`, t]);
+  });
+  if (!rows.length && !unknown) {
+    const t = inrOf(rt.travelAdvisory && rt.travelAdvisory.tollInfo);
+    if (t === null) unknown = true; else if (t > 0) rows.push([`Tolls ${list[0]} → ${list[list.length - 1]} (Google Maps)`, t]);
+  }
+  if (unknown && !rows.length) {
+    ts.textContent = "Google Maps has no toll price for this route. Add the plazas yourself, or keep the current list.";
+  } else {
+    plazas.splice(0, plazas.length, ...rows.map(([name, car]) => ({ name, car: Math.round(car), bus: Math.round(car * mult), on: true })));
+    renderPlazas();
+    const car = rows.reduce((s, x) => s + x[1], 0);
+    ts.innerHTML = rows.length
+      ? `Google Maps toll (one way): <b>${inr(car)}</b> for a car, so <b>${inr(car * mult)}</b> at × ${mult}.`
+      : "Google Maps shows no tolls on this route.";
+  }
+  calc(); renderBill();
+}
+
 async function roadDistance() {
   const list = stops();
   if (list.length < 2) return;
@@ -309,6 +381,13 @@ async function roadDistance() {
   const st = $("distStatus");
   $("roadBtn").disabled = true;
   st.textContent = "Getting road distance for " + list.join(" → ") + "…";
+  if ($("gKey").value.trim()) {
+    try { await googleRoute(list, key); $("roadBtn").disabled = false; return; }
+    catch (e) {
+      if (key !== lastAsked) return;
+      $("tollStatus").textContent = "Google Maps: " + (e.detail || "couldn't reach Google Maps") + " Using OpenStreetMap for distance; tolls not updated.";
+    }
+  }
   try {
     const pts = [];
     for (const s of list) pts.push(await geocode(s));
@@ -382,7 +461,7 @@ function calc() {
 }
 
 // ---------- Bill ----------
-const BIZ = ["bizName","bizPhone","bizGst","bizAddr","gstPct","rate","daBase","halt","permit","stateTax"];
+const BIZ = ["bizName","bizPhone","bizGst","bizAddr","gstPct","rate","daBase","halt","permit","stateTax","gKey","busMult"];
 const store = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k,v){ try { localStorage.setItem(k,v); } catch(e){} } };
 BIZ.forEach(id => { const v = store.get("tt_" + id); if (v !== null && v !== "") $(id).value = v; });
 const nextNo = () => { const n = (parseInt(store.get("tt_billSeq") || "0", 10) || 0) + 1; return "TT-" + new Date().getFullYear() + "-" + String(n).padStart(3, "0"); };
@@ -535,7 +614,14 @@ document.addEventListener("input", e => {
   renderBill();
 });
 document.addEventListener("change", e => {
-  if (["from","to","via"].includes(e.target.id)) autoDistance(true);
+  const id = e.target.id;
+  if (["from","to","via"].includes(id)) autoDistance(true);
+  if (id === "gKey") { store.set("tt_gKey", e.target.value.trim()); if (e.target.value.trim()) autoDistance(true); }
+  if (id === "busMult") {
+    store.set("tt_busMult", e.target.value);
+    plazas.forEach(p => { if (/\(Google Maps\)$/.test(p.name)) p.bus = Math.round(p.car * (num("busMult") || 1)); });
+    renderPlazas();
+  }
   renderBill();
 });
 $("roadBtn").addEventListener("click", roadDistance);
