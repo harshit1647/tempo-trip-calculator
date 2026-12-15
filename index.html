@@ -44,6 +44,8 @@ a.wa,button.wa{display:inline-block;background:#25d366;color:#06301a;font-weight
 a.wa[aria-disabled=true]{opacity:.5}
 #billSummary table td{padding:4px 6px;border:0}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.warnbox{margin-top:10px;padding:10px 12px;border-radius:8px;background:var(--warn-soft);color:var(--warn);font-size:.86rem}
+td.w{color:var(--warn);font-size:.8rem}
 footer{color:var(--muted);font-size:.78rem;margin-top:20px}
 footer a{color:var(--muted)}
 </style>
@@ -54,7 +56,7 @@ footer a{color:var(--muted)}
   <p class="sub">Distance × rate per km, plus tolls, permits and driver allowance. Then a PDF bill for the customer.</p>
 
   <div class="note">
-    Toll amounts, permit fees and the default rates below are <strong>estimates</strong>, not checked against current official tables. Edit every figure to match your actual rates before quoting a customer.
+    Toll rates are the <strong>official NHAI rates</strong> for each plaza on the route. Check the plaza list matches the road your driver takes. Permit fees, rate per km and driver charges are sample figures: set your own.
   </div>
 
   <div class="grid">
@@ -86,13 +88,15 @@ footer a{color:var(--muted)}
           <input type="number" id="rate" value="18" min="0" step="0.5">
         </div>
       </div>
-      <label class="check"><input type="checkbox" id="roundtrip"> Round trip (distance and tolls doubled)</label>
-      <label for="tollClass">Vehicle toll class</label>
+      <label class="check"><input type="checkbox" id="roundtrip"> Round trip (distance doubled)</label>
+      <label class="check"><input type="checkbox" id="sameDay" checked> Coming back within 24 hours (use NHAI return-journey toll rate)</label>
+      <label for="tollClass">Vehicle class at toll plazas</label>
       <select id="tollClass">
         <option value="car">Car / Jeep / Van</option>
-        <option value="bus" selected>Bus / Truck (commercial)</option>
+        <option value="lcv" selected>LCV / Mini bus (most tempo travellers)</option>
+        <option value="bus">Bus / Truck</option>
       </select>
-      <div class="hint">Ask your vehicle's registration or the plaza which class applies to a tempo traveller.</div>
+      <div class="hint">NHAI charges a tempo traveller (mini bus) the LCV rate. Pick Bus / Truck for a full-size bus.</div>
 
       <h2 style="margin-top:20px">Permits and taxes (₹ per trip)</h2>
       <div class="row2">
@@ -136,23 +140,13 @@ footer a{color:var(--muted)}
       <h2>Toll plazas on this route</h2>
       <div style="overflow-x:auto">
       <table>
-        <thead><tr><th>Include</th><th>Plaza</th><th class="num">Car (₹)</th><th class="num">Bus/Truck (₹)</th></tr></thead>
+        <thead><tr><th>Include</th><th>Plaza</th><th class="num" id="rateHead">One way (₹)</th></tr></thead>
         <tbody id="plazaBody"></tbody>
       </table>
       </div>
       <div class="dist" id="tollStatus"></div>
-      <div class="hint">With a Google Maps key (below), tolls fill in from Google Maps every time you change the route. Without one, the sample Delhi → Rishikesh plazas stay and you edit them. Rates are per direction.</div>
-      <div class="row2">
-        <div>
-          <label for="busMult">Bus/Truck toll = car toll ×</label>
-          <input type="number" id="busMult" value="1.6" min="1" step="0.1">
-        </div>
-        <div>
-          <label for="gKey">Google Maps API key</label>
-          <input type="text" id="gKey" placeholder="Paste once, saved on this device" autocomplete="off" spellcheck="false">
-        </div>
-      </div>
-      <div class="hint">Google Maps gives the car toll. Tempo travellers usually pay the LCV rate (about 1.6 × car); a full bus pays about 3.4 × car. Change the number to match your receipts.</div>
+      <div class="warnbox" id="tollWarn" hidden></div>
+      <div class="hint">Plazas and official NHAI rates fill in from the route. <b>Check the list matches your driver's road</b>; if not, add a stop (e.g. Haridwar) so the route follows it, or untick a plaza.</div>
       <button class="ghost" id="addPlaza" type="button">+ Add plaza</button>
       <button class="ghost" id="clearPlaza" type="button">Clear all</button>
     </div>
@@ -208,18 +202,13 @@ footer a{color:var(--muted)}
     <div class="hint" id="billMsg">Save the PDF, then open the customer's WhatsApp chat (the bill summary is typed in for you) and attach the PDF with the paperclip.</div>
   </div>
 
-  <footer>Distance and tolls from Google Maps when you add a key; otherwise distance from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> via OSRM. Your business details stay in this browser only.</footer>
+  <footer>Toll rates: NHAI open data via <a href="https://github.com/ForceGT/india-toll-plazas" target="_blank" rel="noopener">india-toll-plazas</a>, refreshed monthly. Distance from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> via OSRM. Your business details stay in this browser only.</footer>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 {
-const plazas = [
-  { name: "Delhi–Meerut Expressway (exit-based)", car: 120, bus: 245, on: true },
-  { name: "Muzaffarnagar bypass plaza", car: 95, bus: 215, on: true },
-  { name: "Roorkee bypass plaza", car: 65, bus: 140, on: true },
-  { name: "Bahadrabad plaza (near Haridwar)", car: 135, bus: 245, on: true }
-];
+const plazas = [];
 
 const $ = id => document.getElementById(id);
 const num = id => Math.max(0, parseFloat($(id).value) || 0);
@@ -312,65 +301,50 @@ async function geocode(q) {
   return (geoCache[k] = { lat: +j[0].lat, lon: +j[0].lon, name: String(j[0].display_name).split(",").slice(0, 2).join(",") });
 }
 
-const inrOf = ti => {
-  if (!ti || !Array.isArray(ti.estimatedPrice)) return ti ? 0 : null; // {} = toll-free, missing = unknown
-  const p = ti.estimatedPrice.find(x => x.currencyCode === "INR") || ti.estimatedPrice[0];
-  return p ? (+p.units || 0) + (p.nanos || 0) / 1e9 : 0;
-};
+// ---------- Tolls: official NHAI rates matched to the route ----------
+let TOLLS = null;
+async function loadTolls() {
+  if (TOLLS) return TOLLS;
+  const r = await fetch("tolls.json", { cache: "no-cache" });
+  if (!r.ok) throw new Error("tolls " + r.status);
+  const j = await r.json();
+  TOLLS = { updated: j.updated, list: j.plazas.map(a => ({ name: a[0], nh: a[1], lat: a[2], lon: a[3],
+    r: { car: a[4], carR: a[5], lcv: a[6], lcvR: a[7], bus: a[8], busR: a[9] }, closed: !!a[10], src: a[11], conf: a[12] })) };
+  return TOLLS;
+}
 
-async function googleRoute(list, key) {
-  const st = $("distStatus"), ts = $("tollStatus");
-  const at = a => ({ address: /india$/i.test(a) ? a : a + ", India" });
-  const body = {
-    origin: at(list[0]), destination: at(list[list.length - 1]),
-    intermediates: list.slice(1, -1).map(at),
-    travelMode: "DRIVE", extraComputations: ["TOLLS"], regionCode: "in", languageCode: "en-IN",
-    routeModifiers: { vehicleInfo: { emissionType: "DIESEL" } }
-  };
-  ts.textContent = "Getting toll costs from Google Maps…";
-  const r = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Goog-Api-Key": $("gKey").value.trim(),
-      "X-Goog-FieldMask": "routes.distanceMeters,routes.duration,routes.description,routes.travelAdvisory.tollInfo,routes.legs.distanceMeters,routes.legs.travelAdvisory.tollInfo" },
-    body: JSON.stringify(body)
-  });
-  const j = await r.json().catch(() => ({}));
-  if (key !== lastAsked) return;
-  if (!r.ok || !j.routes || !j.routes[0]) {
-    const msg = j.error && j.error.message ? j.error.message : (r.ok ? "Google Maps found no route." : "Google Maps error " + r.status);
-    throw Object.assign(new Error("google"), { detail: msg });
+// Plazas within 200 m of the route line, in driving order.
+function matchTolls(line) {
+  let mnLa = 90, mxLa = -90, mnLo = 180, mxLo = -180;
+  line.forEach(([lo, la]) => { mnLa = Math.min(mnLa, la); mxLa = Math.max(mxLa, la); mnLo = Math.min(mnLo, lo); mxLo = Math.max(mxLo, lo); });
+  const found = [];
+  for (const t of TOLLS.list) {
+    if (t.lat < mnLa - .01 || t.lat > mxLa + .01 || t.lon < mnLo - .01 || t.lon > mxLo + .01) continue;
+    const kx = Math.cos(t.lat * Math.PI / 180) * 111320, ky = 110540;
+    let best = 1e9, at = 0;
+    for (let i = 0; i < line.length - 1; i++) {
+      const [ax, ay] = line[i], [bx, by] = line[i + 1];
+      const px = (t.lon - ax) * kx, py = (t.lat - ay) * ky, vx = (bx - ax) * kx, vy = (by - ay) * ky;
+      const L = vx * vx + vy * vy;
+      const u = L ? Math.max(0, Math.min(1, (px * vx + py * vy) / L)) : 0;
+      const d = Math.hypot(px - u * vx, py - u * vy);
+      if (d < best) { best = d; at = i + u; }
+    }
+    if (best <= 200) found.push({ t, at });
   }
-  const rt = j.routes[0];
-  const km = Math.round(rt.distanceMeters / 1000);
-  const hrs = parseInt(rt.duration, 10) / 3600 || 0;
-  $("km").value = km;
-  const legs = rt.legs || [];
-  st.innerHTML = `Road distance (Google Maps): <b>${km} km</b> one way` +
-    (legs.length > 1 ? " (" + legs.map((l, i) => `${esc(list[i])}–${esc(list[i + 1])} ${Math.round(l.distanceMeters / 1000)} km`).join(", ") + ")" : "") +
-    `${hrs ? `, about ${Math.floor(hrs)} h ${Math.round((hrs % 1) * 60)} min` : ""}${rt.description ? " via " + esc(rt.description) : ""}.`;
+  return found.sort((a, b) => a.at - b.at).map(f => f.t);
+}
 
-  const mult = num("busMult") || 1;
-  const rows = [];
-  let unknown = false;
-  if (legs.length > 1) legs.forEach((l, i) => {
-    const t = inrOf(l.travelAdvisory && l.travelAdvisory.tollInfo);
-    if (t === null) unknown = true; else if (t > 0) rows.push([`Tolls ${list[i]} → ${list[i + 1]} (Google Maps)`, t]);
-  });
-  if (!rows.length && !unknown) {
-    const t = inrOf(rt.travelAdvisory && rt.travelAdvisory.tollInfo);
-    if (t === null) unknown = true; else if (t > 0) rows.push([`Tolls ${list[0]} → ${list[list.length - 1]} (Google Maps)`, t]);
-  }
-  if (unknown && !rows.length) {
-    ts.textContent = "Google Maps has no toll price for this route. Add the plazas yourself, or keep the current list.";
-  } else {
-    plazas.splice(0, plazas.length, ...rows.map(([name, car]) => ({ name, car: Math.round(car), bus: Math.round(car * mult), on: true })));
-    renderPlazas();
-    const car = rows.reduce((s, x) => s + x[1], 0);
-    ts.innerHTML = rows.length
-      ? `Google Maps toll (one way): <b>${inr(car)}</b> for a car, so <b>${inr(car * mult)}</b> at × ${mult}.`
-      : "Google Maps shows no tolls on this route.";
-  }
-  calc(); renderBill();
+function fillTolls(line) {
+  const found = matchTolls(line);
+  plazas.splice(0, plazas.length, ...found.map(t => ({
+    name: t.name + (t.nh ? ` (NH ${String(t.nh).replace(/^NH\s*/i, "")})` : ""),
+    r: { ...t.r }, on: true, closed: t.closed, partial: t.conf === "partial", auto: true
+  })));
+  renderPlazas();
+  $("tollStatus").innerHTML = found.length
+    ? `Found <b>${found.length} toll plaza${found.length > 1 ? "s" : ""}</b> on this route, with official NHAI rates (data updated ${esc(TOLLS.updated)}).`
+    : "No toll plazas found on this route.";
 }
 
 async function roadDistance() {
@@ -380,19 +354,14 @@ async function roadDistance() {
   lastAsked = key;
   const st = $("distStatus");
   $("roadBtn").disabled = true;
-  st.textContent = "Getting road distance for " + list.join(" → ") + "…";
-  if ($("gKey").value.trim()) {
-    try { await googleRoute(list, key); $("roadBtn").disabled = false; return; }
-    catch (e) {
-      if (key !== lastAsked) return;
-      $("tollStatus").textContent = "Google Maps: " + (e.detail || "couldn't reach Google Maps") + " Using OpenStreetMap for distance; tolls not updated.";
-    }
-  }
+  st.textContent = "Getting road distance and tolls for " + list.join(" → ") + "…";
+  $("tollStatus").textContent = "Finding toll plazas on the route…";
   try {
+    const tollsP = loadTolls();
     const pts = [];
     for (const s of list) pts.push(await geocode(s));
     const coords = pts.map(p => `${p.lon.toFixed(5)},${p.lat.toFixed(5)}`).join(";");
-    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${coords}?overview=false`);
+    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`);
     if (!r.ok) throw new Error("route " + r.status);
     const j = await r.json();
     if (key !== lastAsked) return;
@@ -401,42 +370,57 @@ async function roadDistance() {
     const km = Math.round(rt.distance / 1000);
     const hrs = rt.duration / 3600;
     $("km").value = km;
-    calc(); renderBill();
     const legs = rt.legs.length > 1 ? " (" + rt.legs.map((l, i) => `${esc(list[i])}–${esc(list[i + 1])} ${Math.round(l.distance / 1000)} km`).join(", ") + ")" : "";
-    st.innerHTML = `Road distance: <b>${km} km</b> one way${legs}, about ${Math.floor(hrs)} h ${Math.round((hrs % 1) * 60)} min driving.`;
+    const via = rt.legs.map(l => l.summary).filter(Boolean).join(", ");
+    st.innerHTML = `Road distance: <b>${km} km</b> one way${legs}, about ${Math.floor(hrs)} h ${Math.round((hrs % 1) * 60)} min driving${via ? ", via " + esc(via) : ""}.`;
+    try { await tollsP; fillTolls(rt.geometry.coordinates); }
+    catch (e) { $("tollStatus").textContent = "Couldn't load the toll rate list. Reload the page, or add plazas yourself."; }
+    calc(); renderBill();
   } catch (e) {
     if (key !== lastAsked) return;
+    $("tollStatus").textContent = "Tolls not updated because the route couldn't be found.";
     st.textContent = e && e.message === "notfound" ? `Couldn't find "${e.place}". Try a nearby town or add the state, e.g. "${e.place}, Uttarakhand".`
       : "Couldn't get the road distance right now. Check your internet or type the km yourself.";
   } finally { $("roadBtn").disabled = false; }
 }
 
+const CLS_NAME = { car: "car", lcv: "LCV / mini bus", bus: "bus / truck" };
+const rateOf = (p, cls) => p.r[cls];
+
 function renderPlazas() {
-  $("plazaBody").innerHTML = plazas.map((p, i) => `<tr>
+  const cls = $("tollClass").value;
+  $("rateHead").textContent = `One way, ${CLS_NAME[cls]} (₹)`;
+  $("plazaBody").innerHTML = plazas.map((p, i) => {
+    const v = rateOf(p, cls);
+    const note = p.closed ? "Closed-loop expressway: charged by entry/exit. Type the amount from your FASTag SMS."
+      : v == null ? "No published rate for this class. Type it from your FASTag SMS or receipt." : "";
+    return `<tr>
       <td><input type="checkbox" data-i="${i}" class="pOn" ${p.on ? "checked" : ""} aria-label="Include plaza"></td>
-      <td><input type="text" data-i="${i}" class="pName" value="${esc(p.name)}" style="width:100%;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font-size:15px"></td>
-      <td class="num"><input type="number" data-i="${i}" class="plaza-rate pCar" value="${p.car}" min="0" aria-label="Car rate"></td>
-      <td class="num"><input type="number" data-i="${i}" class="plaza-rate pBus" value="${p.bus}" min="0" aria-label="Bus rate"></td></tr>`).join("");
-  $("tollStatus").textContent = plazas.length ? "" : "No toll plazas added. Use + Add plaza for each plaza on your route.";
+      <td><input type="text" data-i="${i}" class="pName" value="${esc(p.name)}" style="width:100%;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font-size:15px">${note ? `<div class="w">⚠ ${note}</div>` : ""}</td>
+      <td class="num"><input type="number" data-i="${i}" class="plaza-rate pRate" value="${v == null || (p.closed && !p.edited) ? "" : v}" placeholder="?" min="0" aria-label="Rate"></td></tr>`;
+  }).join("");
+  if (!plazas.length) $("tollStatus").textContent = $("tollStatus").textContent || "No toll plazas yet. Enter the route, or use + Add plaza.";
 }
 
 function calc() {
   const oneWayKm = num("km");
   const rate = num("rate");
   const rt = $("roundtrip").checked;
+  const sameDay = $("sameDay").checked;
   const mult = rt ? 2 : 1;
   const cls = $("tollClass").value;
   const distKm = oneWayKm * mult;
   const distCost = distKm * rate;
-  let tollPerWay = 0;
-  const tollLines = [];
+  const tollLines = [], missing = [];
   plazas.forEach(p => {
     if (!p.on) return;
-    const amt = cls === "car" ? p.car : p.bus;
-    tollPerWay += amt;
-    tollLines.push([`Toll: ${p.name}` + (rt ? " (each way)" : ""), amt]);
+    const one = rateOf(p, cls);
+    if (one == null || (p.closed && !p.edited)) { missing.push(p.name); return; }
+    if (!rt) tollLines.push([`Toll: ${p.name}`, one]);
+    else if (sameDay && p.r[cls + "R"] && !p.edited) tollLines.push([`Toll: ${p.name} (return within 24 h)`, p.r[cls + "R"]]);
+    else tollLines.push([`Toll: ${p.name} × 2`, one * 2]);
   });
-  const tollTotal = tollPerWay * mult;
+  const tollTotal = tollLines.reduce((s, x) => s + x[1], 0);
   const permit = num("permit");
   const stateTax = num("stateTax");
   const days = Math.max(1, num("days"));
@@ -447,21 +431,25 @@ function calc() {
   const grand = subtotal + margin;
   const rows = [
     [`Distance: ${distKm} km × ₹${rate}/km`, distCost],
-    ...tollLines.map(([label, amt]) => [label + (rt ? " × 2" : ""), amt * mult]),
+    ...tollLines,
     ["Tourist / national permit", permit],
     ["State entry / permit tax", stateTax],
     [`Driver allowance (${days} day${days > 1 ? "s" : ""})`, daCost],
     [`Night halt (${num("nights")} night${num("nights") === 1 ? "" : "s"})`, haltCost],
   ];
   if (num("margin") > 0) rows.push([`Margin (${num("margin")}%)`, margin]);
+  const w = $("tollWarn");
+  w.hidden = !missing.length;
+  w.innerHTML = missing.length ? `<b>⚠ Toll amount missing for ${missing.length} plaza${missing.length > 1 ? "s" : ""}</b>: ${missing.map(esc).join(", ")}. The quote does not include ${missing.length > 1 ? "them" : "it"} until you type the amount, or untick ${missing.length > 1 ? "them" : "it"}.` : "";
   $("breakdown").innerHTML = rows.map(([l, a]) => `<tr><td>${esc(l)}</td><td class="num">${inr(a)}</td></tr>`).join("") +
-    `<tr><td><strong>Tolls subtotal</strong></td><td class="num"><strong>${inr(tollTotal)}</strong></td></tr>`;
+    `<tr><td><strong>Tolls subtotal</strong></td><td class="num"><strong>${inr(tollTotal)}</strong></td></tr>` +
+    (missing.length ? `<tr><td class="w" colspan="2">⚠ Not included yet: ${missing.map(esc).join(", ")}</td></tr>` : "");
   $("grand").textContent = inr(grand);
-  return { route: $("route").value, distKm, rows, grand, tollTotal, rt };
+  return { route: $("route").value, distKm, rows, grand, tollTotal, rt, missing };
 }
 
 // ---------- Bill ----------
-const BIZ = ["bizName","bizPhone","bizGst","bizAddr","gstPct","rate","daBase","halt","permit","stateTax","gKey","busMult"];
+const BIZ = ["bizName","bizPhone","bizGst","bizAddr","gstPct","rate","daBase","halt","permit","stateTax","tollClass"];
 const store = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k,v){ try { localStorage.setItem(k,v); } catch(e){} } };
 BIZ.forEach(id => { const v = store.get("tt_" + id); if (v !== null && v !== "") $(id).value = v; });
 const nextNo = () => { const n = (parseInt(store.get("tt_billSeq") || "0", 10) || 0) + 1; return "TT-" + new Date().getFullYear() + "-" + String(n).padStart(3, "0"); };
@@ -579,6 +567,7 @@ if (canShareFiles) {
   $("billMsg").textContent = "Tap \"Send PDF bill on WhatsApp\" and pick the customer's chat. The PDF is attached for you.";
 }
 $("shareBtn").addEventListener("click", async () => {
+  if (!tollsOk()) return;
   const f = makeFile(); if (!f) return;
   try {
     await navigator.share({ files: [f], text: waText(billData()) });
@@ -590,7 +579,12 @@ $("shareBtn").addEventListener("click", async () => {
   }
 });
 
+const tollsOk = () => {
+  const m = calc().missing;
+  return !m.length || confirm(`Toll amount is missing for: ${m.join(", ")}.\n\nThe bill will NOT include these tolls. Make the bill anyway?`);
+};
 $("pdfBtn").addEventListener("click", () => {
+  if (!tollsOk()) return;
   const f = makeFile(); if (!f) return;
   const url = URL.createObjectURL(f);
   const a = document.createElement("a");
@@ -609,25 +603,23 @@ document.addEventListener("input", e => {
   if (["from","to","via"].includes(t.id)) { autoDistance(false); renderBill(); return; }
   if (t.classList.contains("pOn")) plazas[+t.dataset.i].on = t.checked;
   else if (t.classList.contains("pName")) plazas[+t.dataset.i].name = t.value;
-  else if (t.classList.contains("pCar")) plazas[+t.dataset.i].car = parseFloat(t.value) || 0;
-  else if (t.classList.contains("pBus")) plazas[+t.dataset.i].bus = parseFloat(t.value) || 0;
+  else if (t.classList.contains("pRate")) {
+    const p = plazas[+t.dataset.i], v = parseFloat(t.value);
+    p.r[$("tollClass").value] = isNaN(v) ? null : Math.max(0, v);
+    p.edited = !isNaN(v);
+  }
   renderBill();
 });
 document.addEventListener("change", e => {
   const id = e.target.id;
   if (["from","to","via"].includes(id)) autoDistance(true);
-  if (id === "gKey") { store.set("tt_gKey", e.target.value.trim()); if (e.target.value.trim()) autoDistance(true); }
-  if (id === "busMult") {
-    store.set("tt_busMult", e.target.value);
-    plazas.forEach(p => { if (/\(Google Maps\)$/.test(p.name)) p.bus = Math.round(p.car * (num("busMult") || 1)); });
-    renderPlazas();
-  }
+  if (id === "tollClass") { store.set("tt_tollClass", e.target.value); renderPlazas(); }
   renderBill();
 });
 $("roadBtn").addEventListener("click", roadDistance);
 $("places").innerHTML = Object.keys(PLACES).map(n => `<option value="${esc(n)}">`).join("");
 
-$("addPlaza").addEventListener("click", () => { plazas.push({ name: "New plaza", car: 0, bus: 0, on: true }); renderPlazas(); renderBill(); });
+$("addPlaza").addEventListener("click", () => { plazas.push({ name: "New plaza", r: {}, on: true }); renderPlazas(); renderBill(); });
 $("clearPlaza").addEventListener("click", () => { plazas.length = 0; renderPlazas(); renderBill(); });
 
 $("copyBtn").addEventListener("click", async () => {
@@ -643,7 +635,7 @@ $("copyBtn").addEventListener("click", async () => {
 });
 
 renderPlazas();
-autoDistance(false);
+autoDistance(true);
 renderBill();
 }
 </script>
